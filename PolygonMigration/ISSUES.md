@@ -15,10 +15,10 @@
 
 **Severity**: High
 
-**Location**: `problems/templates/problems/index.html` lines 203-231 (where the statement/input/output/notes get printed); the data itself comes from `parse_problem_html()` in `problems/views.py` lines 32-99
+**Location**: problems/templates/problems/index.html ; the data itself comes from `parse_problem_html()` in `problems/views.py`
 
 **Description**:
-When the app pulls a problem.html from Polygon, `parse_problem_html()` grabs the inner HTML of the legend, input-specification, output-specification and note divs — so what you get back is a chunk of real HTML (`<p>`, `<img>`, math markup, the works). The template then prints that chunk through `{{ fetched_problem.problem_statement|linebreaksbr }}`, and `linebreaksbr` doesn't turn off Django's autoescaping. Nothing in these lines is marked `|safe`. So every tag just gets escaped and dumped on the page as literal text like `&lt;p&gt;`. Images don't show up at all.
+When the app pulls a problem.html from Polygon, `parse_problem_html()` grabs the inner HTML of the legend, input-specification, output-specification and note divs — so what you get back is a chunk of real HTML (<p>, <img>, math markup, the works). The template then prints that chunk through {{ fetched_problem.problem_statement|linebreaksbr }}, and linebreaksbr doesn't turn off Django's autoescaping. Nothing in these lines is marked |safe. So every tag just gets escaped and dumped on the page as literal text like `&lt;p&gt;`. Images don't show up at all.
 
 **Impact**:
 - The whole point of this screen is to let someone look at the problem before migrating it, and right now that review step is basically broken — you can't actually read the formatted statement.
