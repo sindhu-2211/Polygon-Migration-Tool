@@ -4,217 +4,168 @@
 
 | Type | Critical | High | Medium | Low | Total |
 |---|---:|---:|---:|---:|---:|
-| Product Issues | 0 | 2 | 1 | 0 | 3 |
-| Code Issues | 1 | 2 | 0 | 0 | 3 |
-
----
+| Product issues | 0 | 2 | 1 | 0 | 3 |
+| Code issues | 0 | 2 | 1 | 0 | 3 |
 
 ## Product Issues
 
-### [P1] Problem statements are displayed as HTML instead of formatted content
+### [P1] HTML tags are displayed in problem statements
 
 **Severity:** High
+**Location:** `PolygonMigration/problems/views.py:32-99`; `PolygonMigration/problems/templates/problems/index.html:207-231`
 
-**Location:** `problems/templates/problems/index.html` and `problems/views.py`
+**Priority rationale:** Staff need to read the statement before saving a problem. The issue affects every fetched statement that contains markup and makes the review step difficult.
 
-**Description:**
+**What I found:**
 
-When a problem is fetched from Polygon, its statement contains HTML elements such as paragraphs, images and mathematical expressions. The application extracts this content correctly, but when displaying it in the template, Django escapes the HTML instead of rendering it.
+When a problem is fetched from Polygon, its statement contains HTML, but the page displays the HTML tags as plain text instead of showing the formatted content.
 
-As a result, the page displays HTML tags as text rather than showing the actual problem statement.
+Because of this, images and mathematical expressions are also not displayed properly. Staff may find it difficult to read and review the problem before saving it.
 
-**Impact:**
-- Users cannot properly read the problem statement before migrating it.
-- Images and mathematical expressions are not displayed.
-- The problem review process becomes difficult.
+**Suggested fix:**
 
-**Suggested Fix:**
+Clean the HTML using an allow-list of tags before displaying it. Do not directly mark Polygon HTML as safe without checking it.
 
-Render the problem statement as HTML after sanitizing the content. A library such as Bleach can be used to remove potentially unsafe elements before displaying it.
+**Testing:**
 
-### [P2] Migration buttons do not ask for confirmation before overwriting data
+I checked the parser output and the template code. The issue is present in the code. I have not tested the actual browser output.
+
+### [P2] Old test files can be lost if a new upload fails
 
 **Severity:** High
+**Location:** `PolygonMigration/problems/polygon_api.py:648-683`
 
-**Location:** `problems/templates/problems/index.html` and the Azure storage migration logic
+**Priority rationale:** This can remove the currently stored test set during a routine replacement. Azure operations cannot restore deleted blobs automatically.
 
-**Description:**
+**What I found:**
 
-The DB migration, test case migration and Azure migration buttons execute directly when clicked. There is no confirmation step before starting these operations.
+During migration, the application deletes the existing Azure test files before uploading the new ones.
 
-This is particularly important for Azure migration because the existing files for a problem are deleted before the new files are uploaded. If a user clicks the button again, the previously uploaded files are removed and replaced.
+If the new upload fails in between, the old files are already gone. The application tries to remove the partially uploaded files, but it cannot restore the previous files.
 
-**Impact:**
-- Users can accidentally overwrite existing migrated data.
-- Existing Azure files can be deleted without warning.
-- There is no opportunity to cancel the operation before it starts.
+**Suggested fix:**
 
-**Suggested Fix:**
+Upload the new files to a temporary location first. Once all uploads are successful, make them active. Another option is to keep a backup of the old files until the new upload is complete.
 
-Add a confirmation dialog before starting migration. For Azure migration, the message should clearly mention that existing files will be deleted and replaced.
+**Testing:**
 
-### [P3] Migration failure message does not reflect what happens to Azure files
+The existing tests cover cleanup when an upload fails. However, there is no test to check whether the old files are preserved after a failed replacement.
+
+### [P3] Error message does not clearly report Azure cleanup status
 
 **Severity:** Medium
+**Location:** `PolygonMigration/problems/views.py:581-601`
 
-**Location:** `problems/views.py`
+**Priority rationale:** A confusing error may leave staff unsure whether they need to inspect Azure, although it does not cause the migration failure itself.
 
-**Description:**
+**What I found:**
 
-The application displays a message saying that all changes have been rolled back whenever migration fails.
+When a migration fails, the database changes are rolled back. However, Azure storage operations are handled separately.
 
-However, the database transaction only handles database changes. It does not automatically undo operations performed on Azure Storage or Redis.
+The current error message mentions database rollback and reports cleanup failures, but when cleanup succeeds, it does not clearly tell the user that the Azure files were also cleaned up.
 
-For example, if files are uploaded to Azure successfully and a later operation fails, the database changes may be rolled back while the uploaded files remain in storage. The current error handling also has a problem with the Azure cleanup method, which is discussed in C1.
+**Suggested fix:**
 
-**Impact:**
-- Users may assume that all changes were undone when some files are still present in Azure.
-- Database and storage contents can become inconsistent.
-- It becomes difficult to identify which parts of the migration actually succeeded.
+Update the error message to clearly mention whether Azure cleanup was successful or failed.
 
-**Suggested Fix:**
+**Testing:**
 
-Handle Azure cleanup separately when a migration fails. If cleanup cannot be completed, display a message explaining that the database changes were rolled back but the storage files may need to be checked.
-
----
+I reviewed the error-handling code. I have not tested the message through an actual migration request.
 
 ## Code Issues
 
-### [C1] Azure cleanup calls a method that is not defined
-
-**Severity:** Critical
-
-**Location:** `problems/views.py` and `problems/polygon_api.py`
-
-**Description:**
-
-While checking the exception handling in the migration process, I found that the code calls `api.delete_azure_blob()` to remove uploaded files if something goes wrong.
-
-However, this method is not defined in the `PolygonAPI` class. The existing file deletion functionality is implemented through `delete_problem_files()` in the storage backend.
-
-Because of this, if an Azure upload succeeds and a later operation fails, the cleanup code will raise an `AttributeError` instead of handling the original exception.
-
-**Impact:**
-- The request can fail with a server error.
-- The original migration error may be hidden by the cleanup error.
-- Uploaded Azure files may remain even though the database transaction is rolled back.
-
-**Suggested Fix:**
-
-Use the existing storage backend method to delete the uploaded files. The cleanup operation should also have its own exception handling so that a cleanup failure does not hide the original migration error.
-
-### [C2] The index view handles too many operations in one place
+### [C1] Replacing Azure files is not a safe operation
 
 **Severity:** High
+**Location:** `PolygonMigration/problems/polygon_api.py:648-683`; `PolygonMigration/problems/views.py:235-260`
 
-**Location:** `problems/views.py` and `problems/polygon_api.py`
+**Priority rationale:** A failed replacement can leave a problem without a complete test set, making this a significant data-integrity risk.
 
-**Description:**
+**What I found:**
 
-The `index()` view handles several different operations, including fetching problems from Polygon, migrating problem details, saving test cases and uploading files to Azure.
+The current storage logic deletes the existing files and then uploads the new ones. There is no step to make sure the new files are fully uploaded before replacing the old ones.
 
-There is also repeated logic for retrieving test cases from Redis and falling back to Polygon when the cache is unavailable. The logic used to identify the main solution is repeated in multiple places as well.
+If an upload fails, the application removes the partially uploaded files, but the previous files are not available anymore.
 
-Keeping all these operations inside one view makes the code difficult to follow and maintain.
+This can leave a problem without a complete set of test files.
 
-**Impact:**
-- Changes to shared logic may need to be made in multiple places.
-- Debugging migration failures becomes more difficult.
-- Testing individual operations separately is difficult.
-- Adding new migration features could make the view harder to maintain.
+**Suggested fix:**
 
-**Suggested Fix:**
+Add a way to upload files separately and replace the existing files only after all uploads are successful. Using separate versioned folders would also help.
 
-Move the different migration operations into separate functions or a service module. Common logic for retrieving test cases and selecting the main solution can also be shared instead of repeating it.
+**Testing:**
 
-### [C3] Old test cases are not removed when migrating an updated problem
+A test checks whether partially uploaded files are removed after an upload failure. There is no test for keeping the old files when the replacement fails.
+
+### [C2] Removed test cases are not deleted during re-migration
 
 **Severity:** High
+**Location:** `PolygonMigration/problems/views.py:546-579`
 
-**Location:** `problems/views.py`
+**Priority rationale:** Stale test cases remain in the database after a re-migration, so stored data no longer matches Polygon.
 
-**Description:**
+**What I found:**
 
-When test cases are migrated, the application checks existing database records by their order and updates them with the newly fetched data. If there are more new test cases than existing records, additional records are created.
+When a problem is migrated again, the application updates existing test cases and adds new ones.
 
-However, there is no logic to remove existing records that are no longer present in Polygon.
+However, it does not remove old test cases that are no longer present in Polygon.
 
-For example, if a problem originally has 20 test cases and the setter removes 8 of them, migrating the problem again updates the first 12 records but leaves the remaining 8 unchanged.
+For example, if a problem originally has 20 test cases and later has only 12, the application updates the first 12 but keeps the remaining 8 in the database.
 
-**Impact:**
-- Old test cases remain in the database.
-- The database contains more test cases than the current Polygon problem.
-- Stale test cases may cause incorrect results wherever these records are used.
+This means the database contains test cases that are no longer part of the original problem.
 
-**Suggested Fix:**
+**Suggested fix:**
 
-Before saving the updated test cases, remove the existing records for that problem and save the current set within a database transaction. Alternatively, match records using Polygon's original test case identifiers.
+Delete the old test cases and save the latest ones inside a database transaction. This will make sure the database matches the current test cases in Polygon.
 
----
+**Testing:**
 
-## Edge Case Analysis
+I checked the update and create logic and confirmed this issue. There is currently no test for migrating a problem after reducing its test-case count.
 
-### Q1
+### [C3] Long test-case inputs and outputs are getting cut off
 
-**A Polygon problem has 0 sample test cases but 15 regular test cases. What happens when you migrate this problem?**
+**Severity:** Medium
+**Location:** `PolygonMigration/problems/views.py:549-560`
 
-The problem itself can be migrated successfully. The application calculates the total test case count from all 15 test cases, so the problem's test case count will be 15.
+**Priority rationale:** Truncated values can make database test cases invalid, but the issue is limited to the database test-case migration path.
 
-For sample test cases, the application filters the list using the `is_sample` flag. Since none of the 15 test cases are marked as samples, no `SampleTestCase` records are created.
+**What I found:**
 
-When using the separate test case migration option, all 15 regular test cases can still be saved as `ProblemTestCase` records with `is_sample=False`.
+Before saving test cases, the code removes trailing spaces and limits both input and output to 260 characters.
 
-So the migration does not fail. The database will contain 15 regular test cases and no sample test cases.
+If a test case contains more than 260 characters, the remaining content is lost. The application does not show any warning about this.
 
-### Q2
+**Suggested fix:**
 
-**A problem is migrated with 20 test cases. Later, the problem setter removes 8 test cases on Polygon (now 12 remain). The problem is re-migrated. What happens?**
+Save the complete input and output without cutting off the text or removing whitespace. If there is a size limit, show a proper validation message instead of silently removing content.
 
-During the second migration, the application fetches the 12 available test cases and checks the existing database records in order.
+**Testing:**
 
-The first 12 records are updated with the latest test case data. However, the application does not delete the remaining 8 records.
+I checked the database save logic and confirmed the truncation. There is no test for long inputs, outputs, or trailing spaces.
 
-As a result, the database still contains 20 test cases even though Polygon now has only 12.
+## Test Results
 
-The extra 8 records contain outdated data from the previous migration. This can cause problems if other parts of the application use these records for test execution or grading.
+I ran the following commands during the review:
 
-### Q3
+- `python manage.py test problems.tests` — passed (2 tests).
+- `python manage.py check` — passed with no issues.
 
-**Two different Polygon problems have the exact same title: "Two Sum". You migrate the first one successfully. Then you try to migrate the second one. What happens?**
+The two tests cover cleanup after an upload failure and the case where cleanup also fails. I did not run tests against a live Polygon or Azure service.
 
-The application allows two problems to have the same title because the title field is not unique. However, the slug and Polygon ID are unique.
+I also updated the storage error-handling code to use the configured storage backend's cleanup method instead of calling `api.delete_azure_blob()`, which was not defined.
 
-When the first problem is migrated, its slug will be `two-sum`.
+## Other Cases I Checked
 
-When the second problem is migrated, the application checks whether that slug already exists. Since it is already being used, it generates another slug using the Polygon ID.
+1. **Problem with no sample test cases:** A problem with 15 regular test cases can still be saved. The regular cases can also be migrated separately without treating them as sample cases.
+2. **Test cases reduced from 20 to 12:** The first 12 records are updated, but the remaining 8 are still present in the database. They need to be removed.
+3. **Two problems with the same title:** The application handles this by adding the Polygon ID to the slug. If that slug already exists, it adds a number to make it unique.
+4. **Test-case data changes during migration:** The database migration removes trailing whitespace, truncates inputs and outputs to 260 characters, and skips cases missing an input or output. The original Polygon test-case identifier and `manual` flag are not saved.
 
-For example, the second problem could get a slug such as `two-sum-54321`.
+## Severity Guide
 
-Both problems can be saved successfully with the same title but different Polygon IDs and slugs.
-
-### Q4
-
-**When test cases are saved to the database via "Migrate Test Cases to DB", some data is intentionally discarded. What data is lost? Why might this cause problems?**
-
-While checking the test case migration logic, I found a few places where the original data is modified or skipped before saving it.
-
-- **Input and output length:** Both are limited to 260 characters. Anything beyond that is removed, which can result in incomplete test cases.
-- **Empty values:** Test cases with an empty input or output are skipped instead of being saved.
-- **Trailing whitespace:** The application uses `rstrip()` before saving, so trailing spaces and newline characters are removed.
-- **Original test case index:** The original Polygon test case index is not stored. The application generates its own order value for the saved records.
-- **Manual flag:** The `manual` flag received from Polygon is not saved in the database.
-
-The main concern is the 260-character limit because larger test cases can be cut off without any warning. This can make the saved test data different from what is available in Polygon.
-
-Also, without the original test case index, it becomes harder to identify which Polygon test case a particular database record came from. Losing the `manual` flag also means that information about the original test case is unavailable after migration.
-
----
-
-## Severity Guidelines
-
-| Severity | Definition | Examples |
-|---|---|---|
-| **Critical** | System broken, security vulnerability, data loss | SQL injection, authentication bypass, data corruption |
-| **High** | Major functionality broken, significant data integrity risk | Feature doesn't work, orphaned records, race conditions |
-| **Medium** | Feature partially broken, poor UX, code maintainability | Missing validation, confusing errors, code duplication |
-| **Low** | Minor issues, cosmetic, best practice violations | Unused imports, inconsistent formatting, missing logs |
+| Severity | Meaning |
+|---|---|
+| Critical | The application is broken or there is a serious risk of data loss. |
+| High | An important feature is not working correctly or data may become incorrect. |
+| Medium | There are issues that affect usability or leave some functionality incomplete. |
+| Low | Minor issues that do not have a major impact. |
