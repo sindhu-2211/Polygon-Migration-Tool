@@ -16,6 +16,7 @@ This list focuses on problems that can break the migration or change its data. P
 **Severity:** High
 
 **Location:** `PolygonMigration/problems/views.py:32-99`; `PolygonMigration/problems/templates/problems/index.html:207-231`
+
 **Priority rationale:** Staff need to read the statement before saving a problem. The current rendering affects every fetched statement that contains markup, so it blocks a normal review step.
 
 The parser extracts statement sections as HTML. The template outputs those values with `linebreaksbr`, so Django escapes the markup and displays tags as text. Images and formatted math are not rendered.
@@ -29,6 +30,7 @@ The parser extracts statement sections as HTML. The template outputs those value
 **Severity:** High
 
 **Location:** `PolygonMigration/problems/polygon_api.py:648-683`
+
 **Priority rationale:** This risks losing the currently stored test set on an ordinary upload failure. There is no Azure transaction that can restore deleted blobs.
 
 The migration deletes the old blobs before it uploads the new files. If an upload then fails, cleanup can remove the partial replacement, but it cannot bring back the deleted files.
@@ -42,6 +44,7 @@ The migration deletes the old blobs before it uploads the new files. If an uploa
 **Severity:** Medium
 
 **Location:** `PolygonMigration/problems/views.py:581-601`
+
 **Priority rationale:** This does not cause the original failure, but an unclear message makes it harder for staff to tell whether they need to inspect Azure.
 
 The app rolls back database changes after an exception. Azure writes are separate, so the rollback alone does not say whether storage was changed. The error now says that the database was rolled back and reports a cleanup failure when one occurs, but it does not explicitly confirm successful cleanup.
@@ -57,6 +60,7 @@ The app rolls back database changes after an exception. Azure writes are separat
 **Severity:** High
 
 **Location:** `PolygonMigration/problems/polygon_api.py:648-683`; `PolygonMigration/problems/views.py:235-260`
+
 **Priority rationale:** A failure between deleting the old set and completing the new upload can leave no complete test set. This affects the integrity of migrated data.
 
 The storage adapter can delete blobs and upload files, but it has no operation to stage and promote a replacement. The migration therefore deletes the active prefix before all uploads have succeeded. This branch cleans partial new files after an error, but cannot restore the old files.
@@ -70,6 +74,7 @@ The storage adapter can delete blobs and upload files, but it has no operation t
 **Severity:** High
 
 **Location:** `PolygonMigration/problems/views.py:546-579`
+
 **Priority rationale:** The database can report and serve cases that no longer exist in Polygon. This is a persistent data-integrity issue after a problem is updated.
 
 The migration updates existing rows by position and creates rows for new cases. It does not delete extra rows when the new Polygon list is shorter than the saved list.
@@ -83,6 +88,7 @@ The migration updates existing rows by position and creates rows for new cases. 
 **Severity:** Medium
 
 **Location:** `PolygonMigration/problems/views.py:549-560`
+
 **Priority rationale:** The migration can save invalid test data, but the limit only affects the database test-case path and does not prevent Azure uploads.
 
 Before saving a test case, the migration strips trailing whitespace and slices both input and output to 260 characters. Longer values are saved incomplete without a warning.
@@ -105,3 +111,12 @@ The storage error path in this branch also replaces the call to the undefined `a
 2. **20 cases become 12 in Polygon:** The first 12 database rows are updated, but the remaining 8 are not deleted. The database still has stale cases.
 3. **Two problems share a title:** The title is not unique. The slug helper appends the Polygon ID, and adds a numeric suffix if that slug is also taken.
 4. **What test-case data is changed or lost:** Database migration strips trailing whitespace, truncates input/output at 260 characters, skips cases missing an input or output, and does not save Polygon's original test-case identifier or `manual` flag.
+
+## Severity guide
+
+| Severity | Meaning |
+| --- | --- |
+| Critical | The system is broken, vulnerable, or at immediate risk of data loss |
+| High | A major feature fails or data can become incorrect |
+| Medium | A feature is confusing or incomplete, or code is hard to maintain |
+| Low | A minor usability or maintenance issue |
