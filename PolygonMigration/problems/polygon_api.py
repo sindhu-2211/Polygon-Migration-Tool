@@ -643,31 +643,47 @@ class PolygonAPI:
         problem_id_for_naming = problem_id
         logger.info("Using problem_id_for_naming: %s", problem_id_for_naming)
         
-        # Delete all test cases before updating the new ones
-        logger.info("Deleting existing testcase files from storage")
-        storage_backend.delete_problem_files(container_name, problem_id_for_naming)
+        try:
+            # Existing files are replaced before upload because blob names are stable.
+            logger.info("Deleting existing testcase files from storage")
+            storage_backend.delete_problem_files(container_name, problem_id_for_naming)
 
-        uploaded_count = 0
-        for idx, test in enumerate(test_cases, start=1):
-            input_data = test.get('input', '')
-            output_data = test.get('output', '')
-            if input_data and output_data:
-                # Use database problem ID if provided, otherwise fall back to polygon_id
-                storage_backend.upload_test_case(container_name, problem_id_for_naming, idx, input_data, output_data)
-                uploaded_count += 1
-            else:
-                logger.warning(f"Skipping test case #{idx}: missing input or output. input: {repr(input_data[:50] + ('...' if len(input_data) > 50 else ''))}, output: {repr(output_data[:50] + ('...' if len(output_data) > 50 else ''))}")
-        
-        logger.info("Uploaded %d test cases to configured storage", uploaded_count)
-        
-        # Handle custom checker if present
-        logger.info("Starting custom checker processing for problem %s", problem_id)
-        self.upload_custom_checker_to_storage(
-            problem_id, 
-            storage_backend,
-            container_name
-        )
-        logger.info("Completed custom checker processing for problem %s", problem_id)
+            uploaded_count = 0
+            for idx, test in enumerate(test_cases, start=1):
+                input_data = test.get('input', '')
+                output_data = test.get('output', '')
+                if input_data and output_data:
+                    storage_backend.upload_test_case(
+                        container_name, problem_id_for_naming, idx, input_data, output_data
+                    )
+                    uploaded_count += 1
+                else:
+                    logger.warning(
+                        "Skipping test case #%d: missing input or output. input: %r, output: %r",
+                        idx,
+                        input_data[:50] + ('...' if len(input_data) > 50 else ''),
+                        output_data[:50] + ('...' if len(output_data) > 50 else ''),
+                    )
+
+            logger.info("Uploaded %d test cases to configured storage", uploaded_count)
+
+            logger.info("Starting custom checker processing for problem %s", problem_id)
+            self.upload_custom_checker_to_storage(problem_id, storage_backend, container_name)
+            logger.info("Completed custom checker processing for problem %s", problem_id)
+        except Exception as migration_error:
+            try:
+                storage_backend.delete_problem_files(container_name, problem_id_for_naming)
+            except Exception as cleanup_error:
+                logger.exception(
+                    "Storage migration failed and cleanup also failed for problem %s",
+                    problem_id_for_naming,
+                )
+                raise RuntimeError(
+                    f"Storage migration failed: {migration_error}. "
+                    f"Cleanup also failed: {cleanup_error}."
+                ) from migration_error
+            raise
+
         logger.info("Completed testcase storage migration for problem %s", problem_id)
 
     def delete_problem_test_case_cache(self, db_problem_id):

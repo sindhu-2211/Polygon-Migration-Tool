@@ -201,6 +201,8 @@ def index(request):
                     # Handle Azure migration
                     azure_blob_uploaded = False
                     azure_blob_problem_id = None
+                    storage_backend = None
+                    azure_container = None
                     if migrate_to_azure:
                         logger.info('Azure migration triggered for polygon_id=%s', polygon_id)
                         problem_obj = Problem.objects.filter(polygon_id=polygon_id).first()
@@ -249,8 +251,6 @@ def index(request):
                             azure_blob_problem_id = storage_problem_id
                         except Exception as e:
                             logger.error('Storage migration failed: %s', e, exc_info=True)
-                            # Compensate: attempt to delete any uploaded blobs if possible (pseudo-code, implement as needed)
-                            # api.delete_azure_blob(problem_id)
                             context['error'] = f"Storage migration failed: {str(e)}"
                             raise
                         logger.info('Azure migration completed successfully')
@@ -582,10 +582,19 @@ def index(request):
 
             except Exception as e:
                 logger.error('Exception in index view: %s', e, exc_info=True)
-                context['error'] = f"Migration failed and all changes have been rolled back. Reason: {str(e)}"
-                # Compensate for Azure: attempt to delete any uploaded blobs if azure_blob_uploaded is True (pseudo-code)
+                context['error'] = f"Migration failed. Database changes were rolled back. Reason: {str(e)}"
                 if azure_blob_uploaded and azure_blob_problem_id:
-                    api.delete_azure_blob(azure_blob_problem_id)
+                    try:
+                        storage_backend.delete_problem_files(azure_container, azure_blob_problem_id)
+                    except Exception as cleanup_error:
+                        logger.exception(
+                            "Could not clean up storage after migration failure for problem %s",
+                            azure_blob_problem_id,
+                        )
+                        context['error'] += (
+                            f" Storage cleanup also failed; check the stored files manually: "
+                            f"{cleanup_error}"
+                        )
                 # Compensate for Redis: clear any cached test cases if needed
                 api.clear_test_cases_from_redis(polygon_id)
 
